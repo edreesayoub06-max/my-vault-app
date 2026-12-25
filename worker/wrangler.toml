@@ -1,0 +1,21 @@
+name = "my-vault-worker"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+GITHUB_REPO = "edreesayoub06-max/my-vault-data"
+ALLOWED_ORIGIN = "https://edreesayoub06-max.github.io"
+GEMINI_MODEL = "gemini-2.5-flash"
+
+# After creating KV namespace `VAULT_LOCKOUT` in Cloudflare Dashboard or via wrangler:
+#   npx wrangler kv namespace create VAULT_LOCKOUT
+# Uncomment and fill in your KV namespace ID below:
+# [[kv_namespaces]]
+# binding = "VAULT_LOCKOUT"
+# id = "YOUR_KV_NAMESPACE_ID"
+
+# Required secrets (set in Cloudflare Dashboard -> Settings -> Variables and Secrets,
+# or via `npx wrangler secret put <NAME>` — NEVER commit secrets to Git!):
+#   - GITHUB_PAT      (Fine-Grained PAT scoped ONLY to my-vault-data, Contents: Read & write)
+#   - GEMINI_API_KEY  (Your Google Gemini API key)
+#   - AUTH_HASH       (64-char hex PBKDF2-SHA256 digest of your PIN with salt "edrees-vault-auth-v1")

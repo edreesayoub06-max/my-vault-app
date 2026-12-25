@@ -1,6 +1,7 @@
 (() => {
   'use strict';
   const ITERATIONS = 250000;
+  const AUTH_SALT = 'edrees-vault-auth-v1';
   const SALT_B = 16;
   const IV_B = 12;
   const FMT = 'personal-vault-v1';
@@ -143,6 +144,22 @@
     }
   }
 
+  async function computeAuthHash(pin) {
+    const bk = await crypto.subtle.importKey(
+      'raw',
+      enc.encode(String(pin ?? '')),
+      'PBKDF2',
+      false,
+      ['deriveBits']
+    );
+    const bits = await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', salt: enc.encode(AUTH_SALT), iterations: ITERATIONS, hash: 'SHA-256' },
+      bk,
+      256
+    );
+    return Array.from(new Uint8Array(bits), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
   window.VaultCrypto = {
     ITERATIONS,
     bytesToBase64,
@@ -150,6 +167,7 @@
     utf8ToBase64,
     base64ToUtf8,
     deriveKey,
+    computeAuthHash,
     exportKeyB64,
     importKeyB64,
     clearKeyCache,

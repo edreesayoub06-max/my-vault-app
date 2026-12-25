@@ -16,17 +16,23 @@
     <div class="auth-card">
       <div class="brand-mark">🔐</div>
       <h1 class="auth-title">خزنتي الشخصية</h1>
-      <p class="auth-sub">تشفير محلي AES-256-GCM ومزامنة صامتة عبر GitHub الخاص.</p>
+      <p class="auth-sub">تشفير محلي AES-256-GCM ومزامنة آمنة عبر Cloudflare Worker أو GitHub.</p>
       <form id="setupForm" autocomplete="off">
         <div class="field">
-          <label for="setupRepo">مستودع GitHub الخاص (اختياري)</label>
-          <input id="setupRepo" dir="ltr" placeholder="username/repo-name" spellcheck="false">
+          <label for="setupWorkerUrl">رابط Cloudflare Worker (اختياري — الأفضل للأمان)</label>
+          <input id="setupWorkerUrl" dir="ltr" placeholder="https://my-vault-worker.xxx.workers.dev" spellcheck="false">
         </div>
-        <div class="field">
-          <label for="setupToken">Fine-Grained PAT</label>
-          <input id="setupToken" type="password" dir="ltr" placeholder="github_pat_...">
-          <small class="hint">صلاحية Contents: Read &amp; Write فقط. يُحفظ محلياً في متصفحك.</small>
-        </div>
+        <details class="setup-details">
+          <summary>أو الربط المباشر بـ GitHub PAT (احتياطي)</summary>
+          <div class="field" style="margin-top:8px">
+            <label for="setupRepo">مستودع GitHub الخاص</label>
+            <input id="setupRepo" dir="ltr" placeholder="username/repo-name" spellcheck="false">
+          </div>
+          <div class="field">
+            <label for="setupToken">Fine-Grained PAT</label>
+            <input id="setupToken" type="password" dir="ltr" placeholder="github_pat_...">
+          </div>
+        </details>
         <div class="row-2">
           <div class="field">
             <label for="setupPin">الرقم السري (PIN)</label>
@@ -40,7 +46,7 @@
         <div id="setupError" class="inline-err hidden" role="alert"></div>
         <button id="setupSubmitBtn" type="submit" class="btn bp w-full">إنشاء أو ربط الخزنة</button>
         <div class="setup-alts">
-          <button id="setupLocalBtn" type="button" class="btn bg">البدء محلياً بدون GitHub</button>
+          <button id="setupLocalBtn" type="button" class="btn bg">البدء محلياً بدون ربط</button>
           <button id="setupImportBtn" type="button" class="btn bg">استيراد vault.enc.json</button>
         </div>
       </form>
@@ -51,7 +57,7 @@
     <div class="auth-card lock-card">
       <div class="brand-mark">🔒</div>
       <h1 class="auth-title">الخزنة مقفلة</h1>
-      <p class="auth-sub">أدخل الرقم السري المكون من 6 أرقام للدخول التلقائي</p>
+      <p id="lockSub" class="auth-sub">أدخل الرقم السري المكون من 6 أرقام للدخول التلقائي</p>
       <div id="pinDots" class="pin-dots" aria-live="polite"></div>
       <input id="pinPassInput" type="password" dir="ltr" class="pin-text hidden" placeholder="عبارة المرور ثم Enter">
       <div id="lockError" class="inline-err hidden" role="alert"></div>
@@ -91,22 +97,38 @@
           <button id="searchClearBtn" type="button" class="search-clear hidden">×</button>
         </div>
         <button id="importFileBtn" type="button" class="toggle-chip" title="استيراد ملفات نصية للفرز التلقائي">📂 استيراد ملف</button>
-        <button id="includeArchiveBtn" type="button" class="toggle-chip" aria-pressed="false">📦 تضمين الأرشيف</button>
       </div>
       <nav id="pillsBar" class="pills-bar"></nav>
-      <div id="cardsGrid" class="cards-grid"></div>
+      <div id="cardsGrid" class="cards-wrap"></div>
     </main>
     <button id="fabAdd" type="button" class="fab" aria-label="إضافة">+</button>
   </div>
 
+  <!-- Detail Reader Modal -->
+  <div id="detailModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+    <div class="modal-backdrop" data-close="detailModal"></div>
+    <div class="modal-panel detail-panel">
+      <div class="modal-head">
+        <div class="detail-head-info">
+          <h2 id="detailTitle">عرض العنصر</h2>
+          <div id="detailBadges" class="card-meta"></div>
+        </div>
+        <button type="button" class="icon-btn" data-close="detailModal" aria-label="إغلاق">×</button>
+      </div>
+      <div id="detailBody" class="modal-body detail-body"></div>
+      <div id="detailFoot" class="modal-foot"></div>
+    </div>
+  </div>
+
+  <!-- Add / Edit Item Modal -->
   <div id="itemModal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" data-close="itemModal"></div>
     <div class="modal-panel">
       <div class="modal-head"><h2 id="itemModalTitle">إضافة عنصر</h2><button type="button" class="icon-btn" data-close="itemModal">×</button></div>
       <div class="modal-body">
         <div id="smartBox" class="smart-box">
-          <label for="smartInput">⚡ التقاط ذكي (رابط، مفتاح API، برومبت، Skill)</label>
-          <textarea id="smartInput" rows="2" placeholder="الصق نصاً وسيُكتشف القالب تلقائياً..."></textarea>
+          <label for="smartInput">⚡ التقاط ذكي (الصق نصاً وسيُكتشف القالب تلقائياً)</label>
+          <textarea id="smartInput" rows="2" placeholder="رابط، مفتاح API (محلي فقط)، ملاحظة، برومبت، أو Skill..."></textarea>
           <div id="smartHint" class="smart-hint hidden"></div>
         </div>
         <div class="row-2">
@@ -119,6 +141,7 @@
     </div>
   </div>
 
+  <!-- Add Collection Modal -->
   <div id="colModal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" data-close="colModal"></div>
     <div class="modal-panel modal-sm">
@@ -141,6 +164,7 @@
     </div>
   </div>
 
+  <!-- Prompt Variable Fill Modal -->
   <div id="varModal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" data-close="varModal"></div>
     <div class="modal-panel modal-sm">
@@ -153,13 +177,14 @@
     </div>
   </div>
 
+  <!-- Settings Modal -->
   <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" data-close="settingsModal"></div>
     <div class="modal-panel">
-      <div class="modal-head"><h2>الإعدادات والمزامنة</h2><button type="button" class="icon-btn" data-close="settingsModal">×</button></div>
+      <div class="modal-head"><h2>الإعدادات والمزامنة والذكاء</h2><button type="button" class="icon-btn" data-close="settingsModal">×</button></div>
       <div class="modal-body">
         <div class="settings-group">
-          <h3>الأمان والجلسة والحافظة</h3>
+          <h3>الأمان والجلسة والصوت</h3>
           <div class="row-2">
             <div class="field">
               <label for="setSessionMins">مدة الجلسة قبل القفل</label>
@@ -175,19 +200,34 @@
               <input id="setClipClear" type="number" min="0" max="300" value="60">
             </div>
           </div>
-          <label class="chk-row"><input id="setSoundHaptics" type="checkbox" checked><span>الأصوات والاهتزاز اللمسي</span></label>
+          <label class="chk-row"><input id="setMuteSounds" type="checkbox"><span>🔇 كتم أصوات البرنامج</span></label>
+          <label class="chk-row"><input id="setHaptics" type="checkbox" checked><span>📳 الاهتزاز اللمسي</span></label>
           <div class="field"><small class="hint">الرقم السري المُدخل عند الإعداد الأولي ثابت ودائم ولا يمكن تغييره.</small></div>
         </div>
+
         <div class="settings-group">
-          <h3>المزامنة مع GitHub</h3>
-          <div class="field"><label for="setRepo">المستودع الخاص</label><input id="setRepo" dir="ltr" placeholder="username/repo-name"></div>
-          <div class="field"><label for="setToken">Fine-Grained PAT</label><input id="setToken" type="password" dir="ltr" placeholder="github_pat_..."></div>
+          <h3>وسيط Cloudflare Worker والتعبئة بـ Gemini</h3>
+          <div class="field">
+            <label for="setWorkerUrl">رابط Cloudflare Worker</label>
+            <input id="setWorkerUrl" dir="ltr" placeholder="https://my-vault-worker.xxx.workers.dev" spellcheck="false">
+            <small class="hint">يُخفي GITHUB_PAT وGEMINI_API_KEY ويفعّل القفل التصاعدي ضد التخمين.</small>
+          </div>
+          <div class="field">
+            <label for="setLocalGeminiKey">مفتاح Gemini احتياطي محلي (اختياري قبل نشر Worker)</label>
+            <input id="setLocalGeminiKey" type="password" dir="ltr" placeholder="AIza... (يُحفظ في متصفحك فقط)">
+          </div>
+          <details class="setup-details" style="margin-bottom:10px">
+            <summary>إعدادات GitHub المباشرة (احتياطي عند عدم استخدام Worker)</summary>
+            <div class="field" style="margin-top:8px"><label for="setRepo">المستودع الخاص</label><input id="setRepo" dir="ltr" placeholder="username/repo-name"></div>
+            <div class="field"><label for="setToken">Fine-Grained PAT</label><input id="setToken" type="password" dir="ltr" placeholder="github_pat_..."></div>
+          </details>
           <div class="btn-row">
             <button id="saveSettingsBtn" type="button" class="btn bp">حفظ الإعدادات</button>
             <button id="manualSyncBtn" type="button" class="btn bs">🔄 مزامنة الآن</button>
           </div>
           <small id="lastSyncInfo" class="hint"></small>
         </div>
+
         <div class="settings-group">
           <h3>نسخ احتياطي مشفّر</h3>
           <div class="btn-row">
@@ -202,6 +242,7 @@
     </div>
   </div>
 
+  <!-- Command Palette -->
   <div id="paletteModal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" data-close="paletteModal"></div>
     <div class="modal-panel palette-panel">
