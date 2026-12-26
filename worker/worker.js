@@ -275,60 +275,110 @@ Rules:
 - "title" MUST be 2 to 4 words only.`;
 
 async function handleAiFill(request, env, cors) {
- if (!env.GEMINI_API_KEY) {
-  return jsonResp({ error: 'GEMINI_NOT_CONFIGURED' }, 500, cors);
+ const apiKey = String(env.GEMINI_API_KEY || '').trim();
+ if (!apiKey) {
+  return jsonResp({ error: 'GEMINI_NOT_CONFIGURED', message: 'GEMINI_API_KEY is missing in Worker secrets' }, 500, cors);
  }
  let payload;
  try {
   payload = await request.json();
  } catch {
-  return jsonResp({ error: 'INVALID_JSON' }, 400, cors);
+  return jsonResp({ error: 'INVALID_JSON', message: 'Invalid JSON request body' }, 400, cors);
  }
  const rawText = String((payload && payload.rawText) || '').trim();
  const forcedType = payload && payload.forcedType ? String(payload.forcedType) : null;
- if (!rawText) return jsonResp({ error: 'EMPTY_TEXT' }, 400, cors);
+ if (!rawText) return jsonResp({ error: 'EMPTY_TEXT', message: 'rawText is empty' }, 400, cors);
  if (forcedType === 'api_key' || containsApiKeySecret(rawText)) {
   return jsonResp({ error: 'API_KEY_BLOCKED', message: 'API keys must never be sent to Gemini' }, 400, cors);
  }
 
- const model = env.GEMINI_MODEL || 'gemini-2.5-flash';
- const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+ const model = String(env.GEMINI_MODEL || 'gemini-2.5-flash').trim().replace(/^models\//i, '');
+ const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
  const userMsg = `forcedType: ${forcedType || 'auto'}\n\nTEXT:\n${rawText.slice(0, 24000)}`;
 
- const res = await fetch(apiUrl, {
-  method: 'POST',
-  headers: {
-   'Content-Type': 'application/json',
-   'x-goog-api-key': env.GEMINI_API_KEY
-  },
-  body: JSON.stringify({
-   systemInstruction: { parts: [{ text: AI_SYSTEM_PROMPT }] },
-   contents: [{ role: 'user', parts: [{ text: userMsg }] }],
-   generationConfig: {
-    responseMimeType: 'application/json',
-    temperature: 0.2
-   }
-  })
- });
- if (!res.ok) {
-  return jsonResp({ error: 'GEMINI_API_ERROR', status: res.status }, 502, cors);
+ let res;
+ try {
+  res = await fetch(apiUrl, {
+   method: 'POST',
+   headers: {
+    'Content-Type': 'application/json',
+    'x-goog-api-key': apiKey
+   },
+   body: JSON.stringify({
+    systemInstruction: { parts: [{ text: AI_SYSTEM_PROMPT }] },
+    contents: [{ role: 'user', parts: [{ text: userMsg }] }],
+    generationConfig: {
+     responseMimeType: 'application/json',
+     temperature: 0.2
+    }
+   })
+  });
+ } catch (netErr) {
+  const detail = String((netErr && netErr.message) || netErr || 'Network error');
+  return jsonResp({ error: 'GEMINI_FETCH_ERROR', model, message: `Gemini fetch failed: ${detail}`, details: detail }, 502, cors);
  }
- const data = await res.json();
- const textOut =
-  data &&
-  data.candidates &&
-  data.candidates[0] &&
-  data.candidates[0].content &&
-  data.candidates[0].content.parts &&
-  data.candidates[0].content.parts[0] &&
-  data.candidates[0].content.parts[0].text;
- if (!textOut) return jsonResp({ error: 'GEMINI_EMPTY_RESPONSE' }, 502, cors);
 
+ if (!res.ok) {
+  const rawErr = await res.text().catch(() => '');
+  let errObj = null;
+  try { errObj = JSON.parse(rawErr); } catch {}
+  const gErr = (errObj && errObj.error) || {};
+  const gStatus = gErr.status || '';
+  const detail = String(gErr.message || rawErr || res.statusText || 'Unknown Gemini error')
+   .replaceAll(apiKey, '[REDACTED]')
+   .slice(0, 600);
+  return jsonResp({
+   error: 'GEMINI_API_ERROR',
+   status: res.status,
+   upstreamStatus: res.status,
+   geminiStatus: gStatus || null,
+   model,
+   message: `Gemini (${res.status}${gStatus ? ' ' + gStatus : ''}): ${detail}`,
+   details: detail
+  }, 502, cors);
+ }
+
+ let data;
+ try {
+  data = await res.json();
+ } catch {
+  return jsonResp({ error: 'GEMINI_BAD_BODY', model, message: 'Gemini returned non-JSON HTTP 200 body' }, 502, cors);
+ }
+
+ const cand = data && data.candidates && data.candidates[0];
+ const parts = (cand && cand.content && Array.isArray(cand.content.parts)) ? cand.content.parts : [];
+ const nonThought = parts.filter((p) => p && !p.thought && typeof p.text === 'string').map((p) => p.text).join('\n').trim();
+ const textOut = nonThought || parts.filter((p) => p && typeof p.text === 'string').map((p) => p.text).join('\n').trim();
+ if (!textOut) {
+  const finishReason = (cand && cand.finishReason) || null;
+  const blockReason = (data && data.promptFeedback && data.promptFeedback.blockReason) || null;
+  return jsonResp({
+   error: 'GEMINI_EMPTY_RESPONSE',
+   model,
+   finishReason,
+   blockReason,
+   message: `Gemini returned empty text (finishReason: ${finishReason || 'none'}, blockReason: ${blockReason || 'none'})`
+  }, 502, cors);
+ }
+
+ const cleaned = textOut.replace(/^```(?:json)?\s*|\s*```$/g, '').trim();
  let parsed;
  try {
-  parsed = JSON.parse(textOut.replace(/^```(?:json)?\s*|\s*```$/g, '').trim());
+  parsed = JSON.parse(cleaned);
  } catch {
-  return jsonResp({ error: 'GEMINI_INVALID_JSON' }, 502, cors);
+  const s = cleaned.indexOf('{');
+  const e = cleaned.lastIndexOf('}');
+  if (s !== -1 && e > s) {
+   try { parsed = JSON.parse(cleaned.slice(s, e + 1)); } catch {}
+  }
+  if (!parsed) {
+   return jsonResp({
+    error: 'GEMINI_INVALID_JSON',
+    model,
+    message: 'Gemini returned invalid JSON',
+    rawPreview: cleaned.slice(0, 300)
+   }, 502, cors);
+  }
  }
  return jsonResp(parsed, 200, cors);
 }
