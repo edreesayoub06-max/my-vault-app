@@ -2,7 +2,7 @@
  'use strict';
  // Paste your deployed Cloudflare Worker URL below to skip GitHub setup on new devices:
  // e.g. 'https://my-vault-worker.<subdomain>.workers.dev'
- const DEFAULT_WORKER_URL = '';
+ const DEFAULT_WORKER_URL = 'https://my-vault-worker.edreesayoub06.workers.dev';
 
  const DB = 'PersonalVaultDB';
  const DB_VER = 2;
