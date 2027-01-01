@@ -137,6 +137,17 @@
  }
 
  /* Helpers */
+ const normDigits = (s) =>
+  String(s ?? '').replace(/[٠-٩۰-۹]/g, (c) => String(c.charCodeAt(0) - (c >= '۰' ? 1776 : 1632)));
+ function formatUnlockErr(e) {
+  if (e && e.code === 'WRONG_PIN') return e.message || 'الرقم السري غير صحيح';
+  const name = e && e.name && e.name !== 'Error' ? e.name : '';
+  const msg = e && typeof e.message === 'string' ? e.message.trim() : '';
+  const detail = msg
+   ? (name && !msg.includes(name) ? `${name}: ${msg}` : msg)
+   : (name || (e != null ? String(e) : 'خطأ غير معروف'));
+  return `تعذر الفتح: ${detail}`;
+ }
  const sUrl = (raw) => {
   let s = String(raw || '').trim();
   if (!s) return '';
@@ -400,7 +411,7 @@
  }
 
  async function unlock(raw) {
-  const pin = String(raw || '');
+  const pin = normDigits(raw);
   if (!pin || st.unlocking) return;
   if (applyLockoutUI()) return;
   st.unlocking = true;
@@ -414,10 +425,15 @@
 
    // Fast path when local encrypted vault exists and matches PIN
    if (env) {
+    let d = null;
     try {
-     const d = await C.decryptVault(env, pin);
+     d = await C.decryptVault(env, pin);
+    } catch (localErr) {
+     if (!(localErr && localErr.code === 'WRONG_PIN' && workerUrl && navigator.onLine)) throw localErr;
+    }
+    if (d) {
      st.v = d.vault; st.key = d.key; st.s = d.salt; st.ah = authHash;
-     st.pb = ''; st.unlocking = false;
+     st.pb = '';
      $('pinPassInput').value = '';
      C.clearKeyCache();
      S.clearLockoutState();
@@ -425,17 +441,19 @@
      await touchSession(true);
      SFX.ok();
      showApp();
+     st.unlocking = false;
      if (workerUrl || (cfg.repo && cfg.token)) S.syncNow();
      else setSync('offline', 'وضع محلي (محفوظ بالجهاز)');
      return;
-    } catch (localErr) {
-     if (!workerUrl || !navigator.onLine) throw localErr;
     }
    }
 
    // Worker path: direct login on new browser/device OR authoritative lockout check (401/429/403)
    if (workerUrl && navigator.onLine) {
     const rem = await S.fetchWorkerVault(workerUrl, authHash);
+    if (!rem || typeof rem.exists !== 'boolean') {
+     throw new Error('استجابة غير صالحة من الخادم (بيانات الخزنة مفقودة)');
+    }
     let v, key, salt, sha = rem.sha;
     if (rem.exists) {
      const d = await C.decryptVault(rem.envelope, pin);
@@ -451,13 +469,14 @@
      await S.saveSyncMeta({ lastRemoteSha: null, dirty: true, lastSyncedAt: 0 });
     }
     st.v = v; st.key = key; st.s = salt; st.ah = authHash;
-    st.pb = ''; st.unlocking = false;
+    st.pb = '';
     $('pinPassInput').value = '';
     C.clearKeyCache();
     syncFxLocal(Boolean(st.v.settings && st.v.settings.muteSounds), st.v.settings && st.v.settings.haptics !== false);
     await touchSession(true);
     SFX.ok();
     showApp();
+    st.unlocking = false;
     if (!rem.exists) S.syncNow();
     else setSync('synced', 'متزامن (Worker)');
     return;
@@ -469,7 +488,7 @@
    if (e && (e.status === 429 || e.banned === true)) {
     showPinErr(e.message, true);
    } else {
-    showPinErr((e && e.message) || 'الرقم السري غير صحيح', false);
+    showPinErr(formatUnlockErr(e), false);
    }
   }
  }
@@ -1198,12 +1217,13 @@
   }, { passive: true });
 
   $('keypad').addEventListener('pointerdown', (e) => {
+   if (e.button !== 0 || st.pm) return;
    const b = e.target.closest('[data-k]'); if (!b) return;
    e.preventDefault(); flashTap(b);
    if (st.unlocking || $('keypad').classList.contains('disabled')) return;
    const k = ga(b, 'data-k');
    if (k === 'clear') { SFX.back(); st.pb = ''; rDots(); }
-   else if (k === 'enter') { SFX.drop(); unlock(st.pm ? $('pinPassInput').value : st.pb); }
+   else if (k === 'enter') { SFX.drop(); unlock(st.pb); }
    else if (st.pb.length < PIN_LEN) { SFX.drop(); st.pb += k; rDots(); if (st.pb.length === PIN_LEN) unlock(st.pb); }
   });
 
@@ -1211,7 +1231,7 @@
   $('setupLocalBtn').onclick = () => doSetup(1);
   $('setupImportBtn').onclick = () => pk('backupFileInput');
   $('togglePassModeBtn').onclick = () => {
-   st.pm = !st.pm; sh('pinPassInput', st.pm); sh('pinDots', !st.pm); sh('unlockBtn', st.pm);
+   st.pm = !st.pm; sh('pinPassInput', st.pm); sh('pinDots', !st.pm); sh('keypad', !st.pm); sh('unlockBtn', st.pm);
    $('togglePassModeBtn').textContent = st.pm ? 'لوحة الأرقام' : 'لوحة المفاتيح النصية';
    if (st.pm) $('pinPassInput').focus();
   };
@@ -1222,7 +1242,9 @@
    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && st.v) { e.preventDefault(); return openPal(); }
    if (e.key === 'Escape') return closeAll();
    if (!$('lockScreen').classList.contains('hidden') && !st.pm && !st.unlocking && !$('keypad').classList.contains('disabled')) {
-    if (/^[0-9]$/.test(e.key) && st.pb.length < PIN_LEN) { SFX.drop(); st.pb += e.key; rDots(); if (st.pb.length === PIN_LEN) unlock(st.pb); }
+    if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+    const dKey = normDigits(e.key);
+    if (/^[0-9]$/.test(dKey) && st.pb.length < PIN_LEN) { SFX.drop(); st.pb += dKey; rDots(); if (st.pb.length === PIN_LEN) unlock(st.pb); }
     else if (e.key === 'Backspace') { SFX.back(); st.pb = st.pb.slice(0, -1); rDots(); }
     else if (e.key === 'Enter' && st.pb) { e.preventDefault(); unlock(st.pb); }
    }

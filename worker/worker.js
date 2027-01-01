@@ -191,7 +191,8 @@ async function handleVaultGet(env, cors) {
   return jsonResp({ exists: false, sha: null, envelope: null }, 200, cors);
  }
  if (!res.ok) {
-  return jsonResp({ error: 'GITHUB_READ_ERROR', status: res.status }, res.status >= 500 ? 502 : res.status, cors);
+  const outStatus = (res.status >= 500 || res.status === 401 || res.status === 403) ? 502 : res.status;
+  return jsonResp({ error: 'GITHUB_READ_ERROR', status: res.status }, outStatus, cors);
  }
  const data = await res.json();
  let raw = '';
@@ -235,7 +236,8 @@ async function handleVaultPut(request, env, cors) {
   return jsonResp({ error: 'CONFLICT' }, 409, cors);
  }
  if (!res.ok) {
-  return jsonResp({ error: 'GITHUB_WRITE_ERROR', status: res.status }, res.status >= 500 ? 502 : res.status, cors);
+  const outStatus = (res.status >= 500 || res.status === 401 || res.status === 403) ? 502 : res.status;
+  return jsonResp({ error: 'GITHUB_WRITE_ERROR', status: res.status }, outStatus, cors);
  }
  const out = await res.json();
  return jsonResp({ ok: true, sha: out.content && out.content.sha ? out.content.sha : payload.sha || null }, 200, cors);

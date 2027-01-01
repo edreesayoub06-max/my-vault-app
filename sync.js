@@ -61,22 +61,36 @@
     if (!db.objectStoreNames.contains(ST)) db.createObjectStore(ST);
     if (!db.objectStoreNames.contains(SST)) db.createObjectStore(SST);
    };
-   r.onsuccess = () => res(r.result);
-   r.onerror = () => rej(r.error);
+   r.onsuccess = () => {
+    const db = r.result;
+    db.onversionchange = () => { try { db.close(); } catch {} dbP = null; };
+    db.onclose = () => { dbP = null; };
+    res(db);
+   };
+   r.onerror = () => { dbP = null; rej(r.error || new Error('IndexedDB open failed')); };
+   r.onblocked = () => { dbP = null; rej(new Error('IndexedDB open blocked')); };
   }));
 
  async function runTx(store, mode, fn) {
   const db = await openDB();
   return new Promise((res, rej) => {
-   const tx = db.transaction(store, mode);
+   let tx;
+   try {
+    tx = db.transaction(store, mode);
+   } catch (err) {
+    dbP = null;
+    rej(err || new Error('IndexedDB transaction failed'));
+    return;
+   }
    const s = tx.objectStore(store);
    const req = fn(s);
+   tx.onabort = () => rej(tx.error || new Error('IndexedDB transaction aborted'));
    if (mode === 'readonly') {
     req.onsuccess = () => res(req.result ?? null);
-    req.onerror = () => rej(req.error);
+    req.onerror = () => rej(req.error || new Error('IndexedDB read failed'));
    } else {
     tx.oncomplete = () => res();
-    tx.onerror = () => rej(tx.error);
+    tx.onerror = () => rej(tx.error || new Error('IndexedDB write failed'));
    }
   });
  }
@@ -254,12 +268,12 @@
    err.status = 429; err.lockedUntil = lockedUntil; err.attempts = st.attempts; err.retryAfter = retryAfter;
    return err;
   }
-  if (res.status === 401) {
+  if (res.status === 401 && data && data.error === 'INVALID_AUTH') {
    const attempts = Number(data.attempts) || 1;
    const maxAttempts = Number(data.maxAttempts) || 15;
    saveLockoutState({ attempts, lockedUntil: 0, banned: false });
    const err = new Error(`الرقم السري غير صحيح (المحاولة ${attempts} من ${maxAttempts})`);
-   err.status = 401; err.attempts = attempts; err.maxAttempts = maxAttempts;
+   err.code = 'WRONG_PIN'; err.status = 401; err.attempts = attempts; err.maxAttempts = maxAttempts;
    return err;
   }
   if (res.status === 409 || res.status === 422) {
@@ -267,8 +281,11 @@
    err.status = 409;
    return err;
   }
-  const err = new Error(data.message || `خطأ من الخادم (${res.status})`);
+  const err = new Error(
+   data.message || (data.error ? `خطأ من الخادم (${res.status}: ${data.error})` : `خطأ من الخادم (${res.status})`)
+  );
   err.status = res.status;
+  if (data && data.error) err.code = data.error;
   return err;
  }
 

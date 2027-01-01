@@ -133,9 +133,13 @@
     let pt;
     try {
       pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, tagLength: 128 }, key, ct);
-    } catch {
+    } catch (err) {
       if (!isCredObj(pinOrCred)) clearKeyCache();
-      throw { code: 'WRONG_PIN', message: 'الرقم السري غير صحيح' };
+      if (err && err.name === 'OperationError') {
+        throw { code: 'WRONG_PIN', message: 'الرقم السري غير صحيح' };
+      }
+      const detail = err ? `${err.name || 'CryptoError'}${err.message ? ': ' + err.message : ''}` : 'Unknown WebCrypto error';
+      throw { code: 'CRYPTO_ERROR', name: (err && err.name) || 'CryptoError', message: `خطأ تشفير محلي (${detail})` };
     }
     try {
       return { vault: JSON.parse(dec.decode(pt)), salt: env.salt, key };
